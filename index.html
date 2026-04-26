@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NEON OVERDRIVE - ARCADE ENGINE FINAL</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+        :root {
+            --neon-cyan: #00f3ff;
+            --neon-magenta: #ff00ff;
+            --neon-yellow: #fff200;
+            --bg-dark: #050505;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Arial Black', Gadget, sans-serif;
+            text-transform: uppercase;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: var(--bg-dark);
+            color: white;
+        }
+
+        /* EFEK CRT SCANLINES */
+        body::before {
+            content: " ";
+            display: block;
+            position: absolute;
+            top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.2) 50%), 
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.03), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.03));
+            z-index: 1000;
+            background-size: 100% 3px, 3px 100%;
+            pointer-events: none;
+        }
+
+        .vignette {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            box-shadow: inset 0 0 150px rgba(0,0,0,0.8);
+            pointer-events: none;
+            z-index: 1001;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            background: rgba(5, 5, 5, 0.9);
+            z-index: 10;
+        }
+
+        .overlay.hidden { display: none; }
+
+        .arcade-panel {
+            border: 4px solid var(--neon-cyan);
+            padding: 3rem;
+            background: #000;
+            box-shadow: 10px 10px 0px var(--neon-magenta);
+            text-align: center;
+            max-width: 600px;
+            width: 90%;
+        }
+
+        h1 {
+            font-size: 3rem;
+            margin-bottom: 2rem;
+            color: var(--neon-cyan);
+            text-shadow: 3px 3px var(--neon-magenta);
+            transform: skew(-5deg);
+        }
+
+        .menu-buttons {
+            display: flex; flex-direction: column; gap: 1rem;
+        }
+
+        button {
+            padding: 1rem;
+            border: none;
+            background: var(--neon-cyan);
+            color: #000;
+            font-size: 1.2rem;
+            font-weight: 900;
+            cursor: pointer;
+            transform: skew(-5deg);
+            transition: 0.1s;
+        }
+
+        button:hover {
+            background: var(--neon-magenta);
+            color: white;
+            transform: skew(-5deg) translate(-2px, -2px);
+            box-shadow: 5px 5px 0px var(--neon-cyan);
+        }
+
+        #hud {
+            position: absolute;
+            top: 20px; left: 20px;
+            z-index: 5;
+            display: none;
+            color: var(--neon-yellow);
+            font-family: 'Courier New', monospace;
+            font-size: 1.2rem;
+        }
+
+        .controls-hint {
+            position: absolute;
+            bottom: 20px; left: 50%;
+            transform: translateX(-50%);
+            color: var(--neon-cyan);
+            font-size: 0.8rem;
+            background: #000;
+            padding: 5px 10px;
+            border: 1px solid var(--neon-cyan);
+        }
+    </style>
+</head>
+<body>
+
+<div class="vignette"></div>
+
+<div id="game-container">
+    <div id="hud">
+        SCORE: <span id="score-val">0</span> | MODE: <span id="mode-val">-</span>
+    </div>
+
+    <div id="main-menu" class="overlay">
+        <div class="arcade-panel">
+            <h1>NEON OVERDRIVE</h1>
+            <div class="menu-buttons">
+                <button onclick="startGame('paintball')">1. PAINTBALL STRIKE</button>
+                <button onclick="startGame('volleyball')">2. NEON VOLLEY</button>
+                <button onclick="startGame('jetski')">3. JETSKI SURGE</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="game-over" class="overlay hidden">
+        <div class="arcade-panel" style="border-color: var(--neon-magenta);">
+            <h1 style="color: var(--neon-magenta);">SYSTEM FAILURE</h1>
+            <p id="final-score" style="margin-bottom: 2rem; font-size: 1.5rem"></p>
+            <button onclick="backToMenu()" style="width: 100%">REBOOT</button>
+        </div>
+    </div>
+
+    <div id="controls-info" class="controls-hint"></div>
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+/**
+ * ARCADE ENGINE - FINAL CONSOLIDATED VERSION
+ * Lead Programmer: Antigravity
+ */
+
+const Assets = {
+    // PAINTBALL
+    paintPlayer: `data:image/svg+xml;base64,${btoa('<svg width="60" height="60" xmlns="http://www.w3.org/2000/svg"><circle cx="30" cy="20" r="10" fill="cyan"/><rect x="25" y="30" width="10" height="20" fill="cyan"/><rect x="35" y="32" width="20" height="6" fill="magenta"/></svg>')}`,
+    paintEnemy: `data:image/svg+xml;base64,${btoa('<svg width="60" height="60" xmlns="http://www.w3.org/2000/svg"><circle cx="30" cy="20" r="10" fill="red"/><rect x="25" y="30" width="10" height="20" fill="red"/></svg>')}`,
+    
+    // VOLLEY
+    volleyPlayer: `data:image/svg+xml;base64,${btoa('<svg width="60" height="80" xmlns="http://www.w3.org/2000/svg"><circle cx="30" cy="20" r="12" fill="yellow"/><rect x="20" y="32" width="20" height="40" fill="orange"/></svg>')}`,
+    volleyBall: `data:image/svg+xml;base64,${btoa('<svg width="40" height="40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="18" fill="white" stroke="black" stroke-width="2"/></svg>')}`,
+    net: `data:image/svg+xml;base64,${btoa('<svg width="20" height="150" xmlns="http://www.w3.org/2000/svg"><rect width="20" height="150" fill="rgba(255,255,255,0.3)"/></svg>')}`,
+
+    jetski: `data:image/svg+xml;base64,${btoa('<svg width="80" height="40" xmlns="http://www.w3.org/2000/svg"><path d="M0 30 L60 30 L80 15 L20 15 Z" fill="cyan"/></svg>')}`,
+    drone: `data:image/svg+xml;base64,${btoa('<svg width="40" height="20" xmlns="http://www.w3.org/2000/svg"><rect width="40" height="5" fill="red"/><rect x="15" y="5" width="10" height="10" fill="white"/></svg>')}`,
+    mine: `data:image/svg+xml;base64,${btoa('<svg width="30" height="30" xmlns="http://www.w3.org/2000/svg"><circle cx="15" cy="15" r="12" fill="black" stroke="red" stroke-width="2"/></svg>')}`
+};
+
+class GameEngine {
+    constructor() {
+        this.canvas = document.getElementById('gameCanvas');
+        this.ctx = this.canvas.getContext('2d');
+        this.state = 'MENU';
+        this.lastTime = 0;
+        this.time = 0;
+        this.p1Score = 0;
+        this.p2Score = 0;
+        this.score = 0;
+        this.shakeTime = 0;
+        this.keys = {};
+        this.mouse = { x: 0, y: 0 };
+        this.assetsLoaded = {};
+        this.entities = { p1: null, p2: null, player: null, ball: null, net: null, projectiles: [], enemies: [], particles: [] };
+        this.ballTimer = 0;
+        this.init();
+    }
+
+    async init() {
+        const load = (key, src) => new Promise(res => {
+            const img = new Image();
+            img.onload = () => { this.assetsLoaded[key] = img; res(); };
+            img.src = src;
+        });
+        await Promise.all(Object.keys(Assets).map(k => load(k, Assets[k])));
+        
+        window.addEventListener('resize', () => { 
+            this.canvas.width = window.innerWidth; 
+            this.canvas.height = window.innerHeight; 
+        });
+        window.dispatchEvent(new Event('resize'));
+
+        window.addEventListener('keydown', e => {
+            this.keys[e.code] = true;
+            if (e.code === 'Space' && this.state === 'PLAYING_JETSKI') this.shootJetski();
+            if (e.code === 'KeyW' && this.state === 'PLAYING_VOLLEYBALL' && this.entities.p1.onGround) {
+                this.entities.p1.vy = -850; this.entities.p1.onGround = false;
+            }
+            if (e.code === 'ArrowUp' && this.state === 'PLAYING_VOLLEYBALL' && this.entities.p2.onGround) {
+                this.entities.p2.vy = -850; this.entities.p2.onGround = false;
+            }
+        });
+        window.addEventListener('keyup', e => this.keys[e.code] = false);
+        window.addEventListener('mousemove', e => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; });
+        window.addEventListener('mousedown', () => {
+            if (this.state === 'PLAYING_PAINTBALL') this.shootPaintball();
+            if (this.state === 'PLAYING_JETSKI') this.shootJetski();
+        });
+
+        requestAnimationFrame(t => this.loop(t));
+    }
+
+    loop(timeStamp) {
+        const dt = Math.min((timeStamp - this.lastTime) / 1000, 0.1);
+        this.lastTime = timeStamp;
+        this.time += dt;
+
+        this.ctx.save();
+        if (this.shakeTime > 0) {
+            this.shakeTime -= dt;
+            this.ctx.translate(Math.random()*10-5, Math.random()*10-5);
+        }
+
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+        switch(this.state) {
+            case 'PLAYING_PAINTBALL': this.updatePaintball(dt); this.drawPaintball(); break;
+            case 'PLAYING_VOLLEYBALL': this.updateVolleyball(dt); this.drawVolleyball(); break;
+            case 'PLAYING_JETSKI': this.updateJetski(dt); this.drawJetski(); break;
+        }
+
+        this.ctx.restore();
+        requestAnimationFrame(t => this.loop(t));
+    }
+
+    initPaintball() {
+        this.resetEntities();
+        this.entities.player = { x: 100, y: 300, w: 60, h: 60 };
+        this.spawnTimer = 0;
+        this.score = 0;
+    }
+
+    updatePaintball(dt) {
+        const p = this.entities.player;
+        p.y += (this.mouse.y - 30 - p.y) * 0.1;
+        this.entities.projectiles.forEach((proj, i) => {
+            proj.vy += 600 * dt;
+            proj.x += proj.vx * dt; proj.y += proj.vy * dt;
+            if (proj.x > this.canvas.width || proj.y > this.canvas.height) this.entities.projectiles.splice(i, 1);
+        });
+        this.spawnTimer -= dt;
+        if (this.spawnTimer <= 0) {
+            this.entities.enemies.push({ x: this.canvas.width + 50, y: Math.random()*(this.canvas.height-100), vx: -250, w: 60, h: 60 });
+            this.spawnTimer = 1.5;
+        }
+        this.entities.enemies.forEach((en, i) => {
+            en.x += en.vx * dt;
+            this.entities.projectiles.forEach((proj, pi) => {
+                if (proj.x < en.x + en.w && proj.x + 10 > en.x && proj.y < en.y + en.h && proj.y + 10 > en.y) {
+                    this.entities.enemies.splice(i, 1);
+                    this.entities.projectiles.splice(pi, 1);
+                    this.score += 100;
+                    this.shakeTime = 0.1;
+                }
+            });
+            if (en.x < -100) this.gameOver();
+        });
+        document.getElementById('score-val').innerText = this.score;
+    }
+
+    drawPaintball() {
+        this.ctx.fillStyle = "#0a0a0a"; this.ctx.fillRect(0,0,this.canvas.width, this.canvas.height);
+        this.ctx.drawImage(this.assetsLoaded.paintPlayer, this.entities.player.x, this.entities.player.y);
+        this.entities.projectiles.forEach(p => {
+            this.ctx.fillStyle = "cyan"; this.ctx.beginPath(); this.ctx.arc(p.x, p.y, 6, 0, Math.PI*2); this.ctx.fill();
+        });
+        this.entities.enemies.forEach(en => this.ctx.drawImage(this.assetsLoaded.paintEnemy, en.x, en.y));
+    }
+
+    shootPaintball() {
+        this.entities.projectiles.push({ x: this.entities.player.x + 50, y: this.entities.player.y + 35, vx: 700, vy: -200 });
+    }
+
+    initVolleyball() {
+        this.resetEntities();
+        const ground = this.canvas.height - 100;
+        this.p1Score = 0; this.p2Score = 0; this.ballTimer = 0;
+        this.entities.p1 = { x: 150, y: ground - 80, vx: 0, vy: 0, w: 60, h: 80, onGround: false, side: 'left' };
+        this.entities.p2 = { x: this.canvas.width - 210, y: ground - 80, vx: 0, vy: 0, w: 60, h: 80, onGround: false, side: 'right' };
+        this.entities.ball = { x: this.canvas.width / 2, y: 100, vx: 200, vy: 0, r: 20 };
+        this.entities.net = { x: this.canvas.width / 2 - 10, y: ground - 150, w: 20, h: 150 };
+        this.updateScoreHUD();
+    }
+
+    updateVolleyball(dt) {
+        const {p1, p2, ball: b, net: n} = this.entities;
+        const ground = this.canvas.height - 100;
+        const gravity = 1800;
+        p1.vx = 0; if (this.keys['KeyA']) p1.vx = -500; if (this.keys['KeyD']) p1.vx = 500;
+        p2.vx = 0; if (this.keys['ArrowLeft']) p2.vx = -500; if (this.keys['ArrowRight']) p2.vx = 500;
+        [p1, p2].forEach(p => {
+            p.vy += gravity * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+            if (p.y + p.h > ground) { p.y = ground - p.h; p.vy = 0; p.onGround = true; }
+            if (p.side === 'left') { if (p.x < 0) p.x = 0; if (p.x + p.w > n.x) p.x = n.x - p.w; }
+            else { if (p.x + p.w > this.canvas.width) p.x = this.canvas.width - p.w; if (p.x < n.x + n.w) p.x = n.x + n.w; }
+        });
+        if (this.ballTimer > 0) {
+            this.ballTimer -= dt;
+            if (this.ballTimer <= 0) { b.x = this.canvas.width / 2; b.y = 100; b.vy = 0; b.vx = (Math.random() > 0.5 ? 250 : -250); }
+        } else {
+            b.vy += gravity * 0.5 * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+            if (b.x - b.r < 0 || b.x + b.r > this.canvas.width) b.vx *= -1;
+            if (b.x + b.r > n.x && b.x - b.r < n.x + n.w && b.y > n.y) { b.vx *= -1; b.x = (b.x < n.x) ? n.x - b.r : n.x + n.w + b.r; }
+            [p1, p2].forEach(p => {
+                if (b.x + b.r > p.x && b.x - b.r < p.x + p.w && b.y + b.r > p.y && b.y - b.r < p.y + p.h) {
+                    b.vy = -750; b.vx = (b.vx * 0.2) + (p.vx * 0.8); b.y = p.y - b.r;
+                }
+            });
+            if (b.y + b.r > ground) { this.shakeTime = 0.2; if (b.x < n.x) this.p2Score++; else this.p1Score++; this.updateScoreHUD(); this.ballTimer = 1.0; }
+        }
+    }
+
+    drawVolleyball() {
+        this.ctx.fillStyle = "#050505"; this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        this.ctx.drawImage(this.assetsLoaded.net, this.entities.net.x, this.entities.net.y);
+        this.ctx.drawImage(this.assetsLoaded.volleyPlayer, this.entities.p1.x, this.entities.p1.y);
+        this.ctx.drawImage(this.assetsLoaded.volleyPlayer, this.entities.p2.x, this.entities.p2.y);
+        if (this.ballTimer <= 0) this.ctx.drawImage(this.assetsLoaded.volleyBall, this.entities.ball.x - 20, this.entities.ball.y - 20);
+    }
+
+    updateScoreHUD() { document.getElementById('score-val').innerText = `P1: ${this.p1Score} | P2: ${this.p2Score}`; }
+
+    initJetski() {
+        this.resetEntities();
+        this.entities.player = { x: 200, y: 0, w: 80, h: 40, vx: 0 };
+        this.spawnTimer = 0; this.bgX = 0; this.score = 0;
+    }
+
+    updateJetski(dt) {
+        const waterY = this.canvas.height * 0.7;
+        this.bgX -= 100 * dt; if (this.bgX <= -400) this.bgX = 0;
+        this.ctx.fillStyle = "#0a0a0a"; for(let i=0; i<6; i++) { this.ctx.fillRect(this.bgX + i*400, waterY-200, 100, 200); }
+        const layers = [{a:15, f:0.003, s:2}, {a:25, f:0.005, s:4}, {a:35, f:0.007, s:6}];
+        layers.forEach((l, idx) => {
+            this.ctx.beginPath(); this.ctx.moveTo(0, this.canvas.height);
+            for(let x=0; x<this.canvas.width; x+=10) {
+                const y = waterY + Math.sin(this.time * l.s + x * l.f) * l.a;
+                this.ctx.lineTo(x, y);
+                if (idx === 2 && Math.abs(x - this.entities.player.x) < 10) this.entities.player.y = y - 35;
+            }
+            this.ctx.lineTo(this.canvas.width, this.canvas.height);
+            this.ctx.fillStyle = `rgba(0, 243, 255, ${0.1 + idx*0.1})`; this.ctx.fill();
+        });
+        const p = this.entities.player;
+        if (this.keys['KeyA'] || this.keys['ArrowLeft']) p.vx = -450; else if (this.keys['KeyD'] || this.keys['ArrowRight']) p.vx = 450; else p.vx *= 0.95;
+        p.x += p.vx * dt;
+        this.entities.particles.forEach((pt, i) => {
+            pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.a -= pt.f * dt;
+            if (pt.a <= 0) this.entities.particles.splice(i, 1); else { this.ctx.globalAlpha = pt.a; this.ctx.fillStyle = pt.c; this.ctx.fillRect(pt.x, pt.y, pt.s, pt.s); }
+        });
+        this.ctx.globalAlpha = 1;
+        if (Math.random() > 0.5) this.entities.particles.push({x:p.x, y:p.y+35, vx:-600, vy:-50, s:4, a:1, f:2, c:"cyan"});
+        this.entities.projectiles.forEach((proj, i) => {
+            proj.x += proj.vx * dt; proj.y += proj.vy * dt;
+            this.ctx.fillStyle = "yellow"; this.ctx.fillRect(proj.x, proj.y, 10, 4);
+            if (proj.x > this.canvas.width) this.entities.projectiles.splice(i, 1);
+        });
+        this.spawnTimer -= dt;
+        if (this.spawnTimer <= 0) {
+            const isDrone = Math.random() > 0.5;
+            this.entities.enemies.push({ type: isDrone?'drone':'mine', x: this.canvas.width+50, y: isDrone?100+Math.random()*200:waterY, vx: -500, w: 40, h: 20 });
+            this.spawnTimer = 0.8;
+        }
+        this.entities.enemies.forEach((en, i) => {
+            en.x += en.vx * dt;
+            if (en.type === 'mine') en.y = waterY - 15 + Math.sin(this.time * 6 + en.x * 0.007) * 35;
+            this.ctx.drawImage(this.assetsLoaded[en.type], en.x, en.y);
+            if (Math.abs(en.x - p.x) < 40 && Math.abs(en.y - p.y) < 30) { this.shakeTime = 0.5; this.gameOver(); }
+            this.entities.projectiles.forEach((proj, pi) => {
+                if (proj.x > en.x && proj.x < en.x+40 && proj.y > en.y && proj.y < en.y+20) {
+                    for(let k=0; k<15; k++) this.entities.particles.push({x:en.x, y:en.y, vx:(Math.random()-0.5)*500, vy:(Math.random()-0.5)*500, s:6, a:1, f:2, c:"orange"});
+                    this.entities.enemies.splice(i, 1); this.entities.projectiles.splice(pi, 1); this.score += 200;
+                }
+            });
+            if (en.x < -100) this.entities.enemies.splice(i, 1);
+        });
+        document.getElementById('score-val').innerText = this.score;
+    }
+
+    drawJetski() { this.ctx.drawImage(this.assetsLoaded.jetski, this.entities.player.x, this.entities.player.y); }
+
+    shootJetski() { this.entities.projectiles.push({ x: this.entities.player.x + 60, y: this.entities.player.y + 10, vx: 1100, vy: -50 }); }
+
+    resetEntities() { this.entities = { p1: {onGround:false}, p2: {onGround:false}, player: {x:0, y:0}, ball: {x:0, y:0}, net: {x:0,y:0}, projectiles: [], enemies: [], particles: [] }; }
+
+    gameOver() {
+        this.state = 'GAME_OVER';
+        document.getElementById('hud').style.display = 'none';
+        document.getElementById('game-over').classList.remove('hidden');
+        document.getElementById('final-score').innerText = `TOTAL SCORE: ${this.score}`;
+    }
+}
+
+const engine = new GameEngine();
+
+function startGame(mode) {
+    engine.state = 'PLAYING_' + mode.toUpperCase();
+    if (mode === 'paintball') { engine.initPaintball(); document.getElementById('controls-info').innerText = "MOUSE TO MOVE & SHOOT"; }
+    if (mode === 'volleyball') { engine.initVolleyball(); document.getElementById('controls-info').innerText = "P1: WASD | P2: ARROWS"; }
+    if (mode === 'jetski') { engine.initJetski(); document.getElementById('controls-info').innerText = "WASD TO MOVE, SPACE TO SHOOT"; }
+    
+    document.getElementById('mode-val').innerText = mode;
+    document.getElementById('main-menu').classList.add('hidden');
+    document.getElementById('hud').style.display = 'block';
+}
+
+function backToMenu() {
+    engine.state = 'MENU';
+    document.getElementById('game-over').classList.add('hidden');
+    document.getElementById('main-menu').classList.remove('hidden');
+}
+
+</script>
+</body>
+</html>
